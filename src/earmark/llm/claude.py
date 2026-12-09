@@ -4,6 +4,7 @@ Every session runs with no shell, no write access and no project settings. Its t
 ones Earmark passes in, plus, for the writer, Read and Grep limited to its own temporary folder, where
 long sources are saved as files to read in parts."""
 import os
+import re
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,10 +12,16 @@ from pathlib import Path
 import claude_agent_sdk
 from claude_agent_sdk import AssistantMessage, ClaudeAgentOptions, ClaudeSDKClient, ResultMessage, TextBlock
 
+from ..common.web import LoginExpired
+
 CLI = Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude"
 API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 # Tool results (long pages, images) travel through the SDK as single JSON messages; its 1 MB default is too small.
 MAX_MESSAGE_BYTES = 32 * 1024 * 1024
+# What the CLI says when the stored login or token is not accepted. Such a result is marked as an
+# error but still has subtype "success", so the text is the only sign.
+AUTH_FAILURE = re.compile(r"failed to authenticate|authentication_error|invalid api key|oauth token|"
+                          r"run /login|claude auth login|login reached its time limit", re.I)
 
 
 class ClaudeError(Exception):
@@ -89,7 +96,10 @@ class Session:
             elif isinstance(message, ResultMessage):
                 result = message
         if result is None or result.is_error:
-            raise ClaudeError(f"Claude session failed: {getattr(result, 'subtype', 'no result')}")
+            detail = " ".join((getattr(result, "result", None) or " ".join(texts) or "").split())
+            if AUTH_FAILURE.search(detail):
+                raise LoginExpired("Claude")
+            raise ClaudeError(f"Claude session failed: {detail[:300] or getattr(result, 'subtype', 'no result')}")
         text = (result.result or "\n".join(texts)).strip()
         if not text:
             raise ClaudeError("Claude returned an empty reply")

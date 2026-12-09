@@ -110,3 +110,43 @@ def test_transcripts_are_paragraphs_with_minute_marks_and_steer_the_writer():
     with_text = writer.system_prompt("X", {"title": "Deep dive", "seconds": 4170, "transcript": "[0:00] Hello."})
     assert "about 70 minutes" in with_text and "<recording_transcript>" in with_text and "never quote" in with_text
     assert "could not be transcribed" in writer.system_prompt("X", {"title": "Deep dive", "seconds": 60})
+
+
+def test_setup_token_from_env_file_reaches_the_claude_cli_unless_an_api_key_is_used(tmp_path, monkeypatch):
+    import os
+    from earmark import config
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN", raising=False)
+    monkeypatch.delenv("EARMARK_USE_API_KEY", raising=False)
+    env = tmp_path / ".env"
+    env.write_text(f"EARMARK_DATA={tmp_path}\nCLAUDE_CODE_OAUTH_TOKEN=test-token\n")
+    config.load(env)
+    assert os.environ["CLAUDE_CODE_OAUTH_TOKEN"] == "test-token"
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN")
+    env.write_text(f"EARMARK_DATA={tmp_path}\nCLAUDE_CODE_OAUTH_TOKEN=test-token\nEARMARK_USE_API_KEY=1\n")
+    config.load(env)
+    assert "CLAUDE_CODE_OAUTH_TOKEN" not in os.environ
+
+
+def test_an_expired_claude_login_is_recognised_and_stops_the_run_without_using_attempts(ctx, settings, monkeypatch):
+    from earmark import pipeline
+    from earmark.common.web import LoginExpired
+    from earmark.llm.claude import AUTH_FAILURE
+    from earmark.storage import db as store
+    from earmark.storage.db import Item
+    assert AUTH_FAILURE.search("Failed to authenticate: this login reached its time limit and cannot be renewed.")
+    assert not AUTH_FAILURE.search("The model returned an empty answer.")
+
+    for i in (1, 2):
+        store.insert(ctx.db, Item(f"a:{i}", "a", "post", "t", "u", 0.0), "new")
+    tried, alerts = [], []
+
+    def expired(_ctx, _settings, _narrator, row, _report):
+        tried.append(row["id"])
+        raise LoginExpired("Claude")
+
+    monkeypatch.setattr(pipeline, "process", expired)
+    monkeypatch.setattr(pipeline.notify, "send", lambda _s, title, *a, **k: alerts.append(title))
+    report = pipeline.run(settings, skip_sync=True)
+    assert len(tried) == 1 and report.failures == ["Claude login is no longer accepted"]
+    assert "Earmark: Claude login expired" in alerts
+    assert {r["attempts"] for r in ctx.db.execute("SELECT attempts FROM items")} == {0}

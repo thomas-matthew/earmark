@@ -238,6 +238,12 @@ def run(settings: Settings, limit: int | None = None, only_sources: set[str] | N
         except LoginExpired as exc:
             report.failures.append(str(exc))
             log(f"  {exc}; will retry next run")
+            if exc.source == "Claude":  # every item needs Claude, so the rest would fail the same way
+                notify.send(settings, "Earmark: Claude login expired",
+                            "Claude stopped accepting Earmark's login. Log in again or renew the setup token; "
+                            "waiting items will be retried.", "high")
+                log("stopping: the Claude login is no longer accepted")
+                break
         except Exception as exc:  # noqa: BLE001  keep going with the other items
             consecutive += 1
             attempts = row["attempts"] + 1

@@ -64,6 +64,10 @@ def load(env_file: Path = ENV_FILE) -> Settings:
         os.environ["EARMARK_USE_API_KEY"] = "1"
         if env.get("ANTHROPIC_API_KEY"):
             os.environ["ANTHROPIC_API_KEY"] = env["ANTHROPIC_API_KEY"]
+    elif env.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        # A long-lived subscription token from `claude setup-token`, meant for unattended jobs (L4).
+        # The Claude CLI reads it from the environment it inherits; it is never logged.
+        os.environ["CLAUDE_CODE_OAUTH_TOKEN"] = env["CLAUDE_CODE_OAUTH_TOKEN"]
     port = int(env.get("EARMARK_PORT", "8765"))
     host = env.get("EARMARK_HOST", "127.0.0.1")
     return Settings(

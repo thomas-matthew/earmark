@@ -61,7 +61,8 @@ def run(settings: Settings, include_x: bool) -> bool:
             raise RuntimeError("NTFY_TOPIC is not set")
         return None
 
-    checks = [("Claude (subscription login)", claude), ("Reddit login", reddit), ("Substack login", substack),
+    login = "setup token" if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") else "subscription login"
+    checks = [(f"Claude ({login})", claude), ("Reddit login", reddit), ("Substack login", substack),
               ("Hacker News username", hacker_news), ("Breeze voice model", voice_model), ("ntfy topic", alerts)]
     if include_x:
         checks.insert(1, ("X login (one paid read)", x))
