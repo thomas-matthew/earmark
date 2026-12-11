@@ -40,6 +40,11 @@ class Report:
     skipped: int = 0
     published: int = 0
     failures: list[str] = field(default_factory=list)
+    alerted: int = 0  # failures that already sent their own alert
+
+    def alert(self, failure: str) -> None:
+        self.failures.append(failure)
+        self.alerted += 1
 
 
 # --- Finding new items -------------------------------------------------------------------------
@@ -66,11 +71,11 @@ def sync(ctx: Context, settings: Settings, report: Report, only: set[str] | None
         try:
             items = module.fetch(ctx, store.known_ids(ctx.db, module.NAME), first_run)
         except LoginExpired as exc:
-            report.failures.append(str(exc))
+            report.alert(str(exc))
             notify.send(settings, "Earmark: login expired", f"The {exc.source} login stopped working. Renew it in .env.", "high")
             continue
         except CreditsDepleted:
-            report.failures.append("X credit used up")
+            report.alert("X credit used up")
             notify.send(settings, "Earmark: X credit used up", "Add X API credit to keep checking bookmarks.", "high")
             continue
         except Exception as exc:  # noqa: BLE001  one broken source must not stop the others
@@ -236,9 +241,11 @@ def run(settings: Settings, limit: int | None = None, only_sources: set[str] | N
             process(ctx, settings, narrator, row, report)
             consecutive = 0
         except LoginExpired as exc:
-            report.failures.append(str(exc))
             log(f"  {exc}; will retry next run")
-            if exc.source == "Claude":  # every item needs Claude, so the rest would fail the same way
+            if exc.source != "Claude":
+                report.failures.append(str(exc))
+            else:  # every item needs Claude, so the rest would fail the same way
+                report.alert(str(exc))
                 notify.send(settings, "Earmark: Claude login expired",
                             "Claude stopped accepting Earmark's login. Log in again or renew the setup token; "
                             "waiting items will be retried.", "high")
@@ -263,7 +270,7 @@ def run(settings: Settings, limit: int | None = None, only_sources: set[str] | N
     write_feed(db, settings.feed_dir, settings.base_url)
     log(f"run finished: {report.found} found, {report.skipped} skipped, {report.published} published, "
         f"{expired} expired, {len(report.failures)} problems")
-    if report.failures:
+    if len(report.failures) > report.alerted:  # problems with an alert of their own are not repeated
         notify.send(settings, "Earmark: run had problems",
                     f"{len(report.failures)} problem(s) in today's run. See data/logs/run.log on the Mac.")
     return report

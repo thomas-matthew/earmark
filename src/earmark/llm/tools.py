@@ -54,6 +54,14 @@ class Sources:
         return "\n\n".join(self.parts) + viewed
 
 
+def image_descriptions(page_url: str, described: list[tuple[str, str]]) -> str:
+    """The page's own descriptions (alt text) of its images, as a block of source text."""
+    if not described:
+        return ""
+    lines = "\n".join(f"{i + 1}. {url}: {alt}" for i, (url, alt) in enumerate(described))
+    return f"\n<image_descriptions page={page_url!r} written_by=\"the page\">\n{lines}\n</image_descriptions>"
+
+
 def _text(text: str) -> dict:
     return {"content": [{"type": "text", "text": text}]}
 
@@ -107,7 +115,9 @@ def build(material: str, budget: Budget, sources: Sources, folder: Path):
         body = f"<page url={page.url!r} title={page.title!r}>\n{text[:MAX_PAGE_CHARS]}\n</page>"
         if cut:
             body += f"\n[Page text was cut after {MAX_PAGE_CHARS} characters.]"
-        sources.parts.append(body)
+        described = [(url, alt) for url, alt in page.images if alt]
+        # The writer sees each image's alt text in the list below; the reviewer must see it too.
+        sources.parts.append(body + image_descriptions(page.url, described))
         reply = inline_or_file(body, folder, f"page_{len(sources.parts)}.txt", "This page")
         if page.images:
             reply += "\n\nImages on the page:\n" + "\n".join(

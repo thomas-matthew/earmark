@@ -148,5 +148,23 @@ def test_an_expired_claude_login_is_recognised_and_stops_the_run_without_using_a
     monkeypatch.setattr(pipeline.notify, "send", lambda _s, title, *a, **k: alerts.append(title))
     report = pipeline.run(settings, skip_sync=True)
     assert len(tried) == 1 and report.failures == ["Claude login is no longer accepted"]
-    assert "Earmark: Claude login expired" in alerts
+    assert alerts == ["Earmark: Claude login expired"]  # no second, generic "run had problems" alert
     assert {r["attempts"] for r in ctx.db.execute("SELECT attempts FROM items")} == {0}
+
+
+def test_the_reviewer_sees_the_image_descriptions_the_writer_sees(monkeypatch, tmp_path):
+    import asyncio
+    from types import SimpleNamespace
+    from earmark.llm import tools
+    page = SimpleNamespace(url="https://example.com/post", title="Post", text="Body text (Figure 1).",
+                           images=[("https://example.com/logo.png", ""), ("https://example.com/f1.png", "A plot of cost")])
+    monkeypatch.setattr(tools, "read_page", lambda url: page)
+    built = {}
+    monkeypatch.setattr(tools, "create_sdk_mcp_server", lambda name, tools: built.update(tools={t.name: t for t in tools}))
+    sources = tools.Sources()
+    tools.build("material", tools.Budget(pages=3), sources, tmp_path)
+    reply = asyncio.run(built["tools"]["fetch_page"].handler({"url": page.url}))["content"][0]["text"]
+    assert "(alt: A plot of cost)" in reply
+    assert "1. https://example.com/f1.png: A plot of cost" in sources.text()
+    assert "logo.png" not in sources.text()  # images without a description add nothing
+    assert "<image_descriptions>" in prompts.REVIEWER
